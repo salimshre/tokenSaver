@@ -1,1 +1,4 @@
-Fix the data flow diagram: text labels are swapped. Correct the labels and clean up the rough layout.
+Extract and consolidate the content into a single, well-structured Markdown file.
+- Improve clarity, grammar, formatting, and overall readability.
+- Ensure the final Markdown is clean, logically organized, and easy to read and understand in the future.
+- Output only the final Markdown text,
