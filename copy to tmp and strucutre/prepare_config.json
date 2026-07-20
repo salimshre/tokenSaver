@@ -1,5 +1,5 @@
 {
-  "code_extensions": [".php", ".js", ".css", ".html"],
+  "code_extensions": [".php", ".js", ".css", ".html", ".py", ".ipynb", ".json"],
   "skip_top_level": [
     "archive", ".git", ".github", ".agents", "tmp",
     "journal", "data", "deploy", "versions"
@@ -14,5 +14,6 @@
   "tmp_dir": "tmp",
   "tree_output_file": "FILE_STRUCTURE.md",
   "use_gitignore": true,
-  "force_include": ["app"]
+  "force_include": ["app"],
+  "force_exclude": ["Documentation"]
 }
