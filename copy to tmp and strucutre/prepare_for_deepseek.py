@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""
+""" 
 PREPARE FOR DEEPSEEK – Python script (with .gitignore support & config file)
 
 Step 1: Generate FILE_STRUCTURE.md (project tree)
