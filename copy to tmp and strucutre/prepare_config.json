@@ -13,5 +13,6 @@
   "max_tree_depth": 10,
   "tmp_dir": "tmp",
   "tree_output_file": "FILE_STRUCTURE.md",
-  "use_gitignore": true
+  "use_gitignore": true,
+  "force_include": ["app"]
 }

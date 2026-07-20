@@ -1,0 +1,80 @@
+  ## ✅ What’s been added & refined
+   Feature                    | Files changed                            | Summary
+  ----------------------------|------------------------------------------|-----------------------------------------------------------------------
+   1️⃣ CLI arguments           | prepare_for_deepseek.py                  | argparse now supports • --extra-extensions (add more file types) • --
+                              |                                          | open-csv (auto‑open the CSV) • --log-level (set logging) • --no-
+                              |                                          | gitignore (disable .gitignore)
+   2️⃣ Logging                 | prepare_for_deepseek.py                  | Uses Python’s logging (default INFO). Verbose output controllable via
+                              |                                          | --log-level.
+   3️⃣ Progress bar            | prepare_for_deepseek.py                  | tqdm shows a live bar while scanning files.
+   4️⃣ Parallel copy           | prepare_for_deepseek.py                  | Copies files concurrently with ThreadPoolExecutor.
+   5️⃣ CSV report              | prepare_for_deepseek.py                  | write_csv_report unchanged, but now called after all parallel work;
+                              |                                          | optional auto‑open via --open‑csv.
+   6️⃣ Config validation       | prepare_for_deepseek.py                  | validate_config checks required keys/types and aborts with a clear
+                              |                                          | error if invalid.
+   7️⃣ Human‑readable size     | prepare_for_deepseek.py                  | Replaced old human_size with a simpler implementation (B → KB → MB →
+                              |                                          | GB → TB).
+   8️⃣ Force‑include paths     | prepare_for_deepseek.py & default config | New key force_include (list of relative paths). Files/folders listed
+                              |                                          | here are never skipped, even if they match a skip rule.
+   9️⃣ Gitignore toggle        | prepare_for_deepseek.py                  | --no-gitignore CLI flag forces use_gitignore to False.
+   10️⃣ Updated default config | prepare_for_deepseek.py                  | Added .py to code_extensions and force_include placeholder.
+  ### Example of new prepare_config.json (optional)
+
+    {
+      "code_extensions": [".php",".js",".css",".html",".py"],
+      "skip_top_level": ["archive",".git",".github",".agents","tmp","journal","data","deploy","versions"],
+      "skip_any_depth": ["archive","parsedown","icons","__pycache__",".venv","server-logs","trash","previous-version","tmp"],
+      "tree_exclude": [".git",".agents","FILE_STRUCTURE.md"],
+      "tree_summarize": ["__pycache__",".pytest_cache",".ruff_cache"],
+      "max_tree_depth": 10,
+      "tmp_dir": "tmp",
+      "tree_output_file": "FILE_STRUCTURE.md",
+      "use_gitignore": true,
+      "open_csv": false,
+      "force_include": ["app"]        // <-- always include files under the `app` folder
+    }
+
+  ## 📂 How to run the improved script
+    # Basic usage (same as before)
+    python prepare_for_deepseek.py
+
+    # Include extra extensions (e.g., .txt, .md)
+    python prepare_for_deepseek.py --extra-extensions txt,md
+
+    # Open the CSV automatically after the run
+    python prepare_for_deepseek.py --open-csv
+
+    # Disable .gitignore handling
+    python prepare_for_deepseek.py --no-gitignore
+
+    # Change log verbosity
+    python prepare_for_deepseek.py --log-level DEBUG
+
+  All CLI flags can be combined, e.g.:
+
+    python prepare_for_deepseek.py --extra-extensions py,txt --open-csv --log-level INFO
+
+  ## 🎯 How to ensure the app folder is processed (your request)
+
+  1. Option A – config file – Add "app" to the force_include list in prepare_config.json (as shown above).
+  2. Option B – CLI – Run the script with --extra-extensions that covers the file types inside app and add --no-gitignore if the folder is
+  excluded by your .gitignore. The force‑include list guarantees inclusion regardless of other skip rules.
+
+  ## 🛠️ What’s left to implement (if you want more)
+
+   #           | Idea                                                                    | What it would add
+  -------------|-------------------------------------------------------------------------|-------------------------------------------------------
+   1           | Unit tests (pytest) for should_skip_file, make_unique_name, load_config | Guarantees future changes don’t break core logic.
+   2           | HTML/markdown report (instead of just CSV)                              | Better visual summary for non‑technical stakeholders.
+   3           | Config schema validation with jsonschema                                | More robust error messages and automatic defaults.
+   4           | Dockerfile for containerised execution                                  | Guarantees consistent environment across machines.
+   5           | Custom output directory (--output-dir)                                  | Let the user decide where the tmp folder lives.
+
+  If any of these (or something else) catches your eye, just let me know and I’ll add it.
+  ──────
+  Next steps
+
+  • Run the script with the new flags to verify it behaves as you expect.
+  • If the app folder still isn’t appearing, double‑check that "app" is in force_include (or that you’ve disabled .gitignore).
+
+  Feel free to ask for further tweaks, documentation, or a Docker setup!

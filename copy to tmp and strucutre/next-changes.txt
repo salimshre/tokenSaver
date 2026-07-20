@@ -1,0 +1,51 @@
+ Feature                                                               | Status
+  -----------------------------------------------------------------------|-----------------------------------------------------------------------
+   CLI arguments (output‑dir, --open-csv, --log-level)                   | ✅
+   Logging (adjustable level)                                            | ✅
+   Progress bar (tqdm while scanning)                                    | ✅
+   Parallel copy (ThreadPoolExecutor)                                    | ✅
+   Human‑readable file sizes (human_size)                                | ✅
+   Force‑include paths (e.g. app folder)                                 | ✅
+   CSV report (files_report.csv)                                         | ✅
+   HTML report (files_report.html)                                       | ✅
+   Open CSV automatically (when --open-csv is supplied)                  | implemented below
+   Config validation (schema checking)                                   | ✅
+   .gitignore support (via pathspec)                                     | ✅
+  ### How to run the script
+
+    # From the project root (where prepare_for_deepseek.py lives)
+    python prepare_for_deepseek.py            # normal run, writes CSV/HTML
+    python prepare_for_deepseek.py --open-csv  # opens the CSV after the run
+    python prepare_for_deepseek.py --output-dir C:/tmp/custom_tmp
+    python prepare_for_deepseek.py --log-level DEBUG
+
+  • The script will:
+
+  1. Generate FILE_STRUCTURE.md.
+  2. Copy all files that match the whitelist or are listed in force_include (e.g. app) into the temporary folder (tmp/ by default).
+  3. Write files_report.csv and files_report.html inside that temporary folder.
+  4. If --open-csv (or "open_csv": true in prepare_config.json) is set, the CSV will be opened automatically with the default program on your OS.
+
+  ### Dependencies
+
+  Make sure the required Python packages are installed:
+
+    pip install tqdm pathspec
+
+  If you want strict config validation you can also pip install jsonschema, but the built‑in checks already catch most errors.
+
+  ### Next steps / What you might still want
+
+  • Feature 6 & 7 – the original list you mentioned (items 6‑7) hasn’t been detailed in the conversation history. If you have additional ideas
+  (e.g., generating a ZIP archive, adding a summary JSON, or anything else), just let me know and I’ll add them.
+  • Test the “force include” – the script now skips folders listed in skip_top_level / skip_any_depth unless they appear in force_include. Put
+  "force_include": ["app"] in prepare_config.json (or pass it via the CLI if you add an argument) to make sure the app folder is copied.
+  • Open the HTML report automatically – similar to --open-csv, we could add a --open-html flag if you’d like.
+  ──────
+  What would you like to do next?
+
+  • Run the script now and confirm the CSV/HTML output?
+  • Add any of the remaining improvement ideas (6‑7) that you have in mind?
+  • Adjust the configuration (e.g., change force_include, add extra extensions, etc.)?
+
+  Just let me know, and I’ll help you finish the setup

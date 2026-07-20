@@ -14,10 +14,15 @@ import os
 import shutil
 import sys
 import platform
+import csv
 import subprocess
+import argparse
+import logging
+from tqdm import tqdm
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Optional
+from typing import Optional, List
 
 # Try to import pathspec for .gitignore support
 try:
@@ -28,7 +33,7 @@ except ImportError:
 
 # ---------- Default configuration (mirrors your updated .bat) ----------
 DEFAULT_CONFIG = {
-    "code_extensions": [".php", ".js", ".css", ".html"],
+    "code_extensions": [".php", ".js", ".css", ".html", ".py"],
     "skip_top_level": [
         "archive", ".git", ".github", ".agents", "tmp",
         "journal", "data", "deploy", "versions"
@@ -42,32 +47,64 @@ DEFAULT_CONFIG = {
     "max_tree_depth": 10,
     "tmp_dir": "tmp",
     "tree_output_file": "FILE_STRUCTURE.md",
-    "use_gitignore": True
+    "use_gitignore": True,
+    "open_csv": False,
+#    "force_include": []
+    
 }
 
-def load_config() -> dict:
-    """Load config from 'prepare_config.json' if it exists, else use defaults."""
+def human_size(n_bytes: int) -> str:
+    """Return human readable file size."""
+    for unit in ['B', 'KB', 'MB', 'GB']:
+        if n_bytes < 1024:
+            return f"{n_bytes:.1f} {unit}"
+        n_bytes /= 1024
+    return f"{n_bytes:.1f} TB"
+
+def load_config(args: argparse.Namespace = None) -> dict:
+    """Load config from 'prepare_config.json' if it exists, else use defaults.
+    Optional CLI args can override defaults (e.g., extra extensions, open_csv)."""
     config_path = Path("prepare_config.json")
+    config = DEFAULT_CONFIG.copy()
     if config_path.exists():
         try:
             with open(config_path, "r", encoding="utf-8") as f:
                 user_config = json.load(f)
-            # Merge with defaults – user values override
-            merged = DEFAULT_CONFIG.copy()
-            merged.update(user_config)
+            config.update(user_config)
             print("   Loaded settings from prepare_config.json")
-            return merged
         except Exception as e:
             print(f"   Warning: Could not parse config file ({e}). Using defaults.")
-    return DEFAULT_CONFIG.copy()
+    # CLI overrides
+    if args:
+        if args.extra_extensions:
+            extra = [ext if ext.startswith('.') else f".{ext}" for ext in args.extra_extensions.split(',')]
+            config["code_extensions"] = list(set(config.get("code_extensions", []) + extra))
+        if args.open_csv:
+            config["open_csv"] = True
+    return config
 
-def human_size(size_bytes: int) -> str:
-    """Return human-readable file size."""
-    for unit in ('B', 'KB', 'MB', 'GB', 'TB'):
-        if size_bytes < 1024:
-            return f"{size_bytes:.2f} {unit}" if unit != 'B' else f"{size_bytes} B"
-        size_bytes /= 1024
-    return f"{size_bytes:.2f} PB"
+def validate_config(config: dict) -> None:
+    """Validate config keys and types using a simple schema. Raises ValueError on failure."""
+    # Minimal schema – expand as needed
+    required_keys = {
+        "code_extensions": list,
+        "skip_top_level": list,
+        "skip_any_depth": list,
+        "tree_exclude": list,
+        "tree_summarize": list,
+        "max_tree_depth": int,
+        "tmp_dir": str,
+        "tree_output_file": str,
+        "use_gitignore": bool,
+        "open_csv": bool,
+        "force_include": list,
+    }
+    for key, expected_type in required_keys.items():
+        if key not in config:
+            raise ValueError(f"Missing config key: {key}")
+        if not isinstance(config[key], expected_type):
+            raise ValueError(f"Config key '{key}' expects {expected_type.__name__}, got {type(config[key]).__name__}")
+
 
 # ---------- Tree generation ----------
 def generate_tree(root: Path, config: dict) -> None:
@@ -149,7 +186,17 @@ def get_gitignore_spec(root: Path) -> Optional[object]:
 
 # ---------- Flat copy with .gitignore and unique naming ----------
 def should_skip_file(rel_path: Path, ext: str, config: dict, gitignore_spec) -> tuple[bool, str]:
-    """Determine if a file should be skipped, and why."""
+    """Determine if a file should be skipped, and why.
+    Forced inclusion paths in config["force_include"] bypass the skip checks."""
+    # Forced include overrides – if any part of the relative path matches a forced include entry, do NOT skip.
+    force_include = config.get("force_include", [])
+    if force_include:
+        for inc in force_include:
+            # normalize to string without leading/trailing slashes
+            inc_clean = inc.strip("/\\")
+            if inc_clean and inc_clean in rel_path.parts:
+                return False, ""  # never skip this path
+
     # 1. Extension not in whitelist
     if ext.lower() not in [e.lower() for e in config["code_extensions"]]:
         return True, f"not code ext ({ext})"
@@ -203,8 +250,34 @@ def make_unique_name(rel_path: Path, dest_dir: Path) -> str:
             return alt
         counter += 1
 
-def copy_flat(root: Path, config: dict) -> tuple[int, int, list[str]]:
-    """Walk project, copy code files flat, return (copied, skipped, log_lines)."""
+def write_csv_report(csv_path: Path, rows: list[dict]) -> None:
+    """Write rows to a CSV file with headers."""
+    import csv
+    fieldnames = ["relative_path", "status", "reason", "size"]
+    with open(csv_path, "w", newline="", encoding="utf-8") as f:
+        writer = csv.DictWriter(f, fieldnames=fieldnames)
+        writer.writeheader()
+        for row in rows:
+            writer.writerow(row)
+
+def copy_file_task(file_path: Path, rel: Path, dest_dir: Path, config: dict):
+    """Helper for parallel copying. Returns a report row dict on success, or None on failure."""
+    dest_name = make_unique_name(rel, dest_dir)
+    dest_path = dest_dir / dest_name
+    try:
+        shutil.copy2(file_path, dest_path)
+        if dest_name != rel.name:
+            print(f"     {dest_name}  (from {rel.name})")
+        else:
+            print(f"     {dest_name}")
+        return {"relative_path": str(rel), "status": "copied", "reason": "", "size": human_size(file_path.stat().st_size)}
+    except Exception as e:
+        print(f"     WARNING: Failed to copy {file_path}: {e}")
+        return None
+
+def copy_flat(root: Path, config: dict, args: argparse.Namespace = None) -> tuple[int, int, list[str]]:
+    """Walk project, copy code files flat, return (copied, skipped, log_lines).
+    Uses tqdm progress bar and parallel copying for speed."""
     dest_dir = root / config["tmp_dir"]
 
     if dest_dir.exists():
@@ -220,56 +293,114 @@ def copy_flat(root: Path, config: dict) -> tuple[int, int, list[str]]:
         print("   Install with: pip install pathspec")
 
     copied = 0
+    report_rows: List[dict] = []
     skipped = 0
-    log = []
+    log: List[str] = []
 
     tree_output = config["tree_output_file"]
 
-    for file_path in root.rglob("*"):
-        if not file_path.is_file():
-            continue
-
-        rel = file_path.relative_to(root)
-
-        # Always skip the tmp/ folder and the tree output file itself
-        if rel.parts and rel.parts[0] == config["tmp_dir"]:
-            continue
-        if rel.name == tree_output:
-            continue
-
-        ext = file_path.suffix
-        skip, reason = should_skip_file(rel, ext, config, gitignore_spec)
-
-        if skip:
-            skipped += 1
-            log.append(f"   {rel}  [{reason}]")
-            continue
-
-        # Determine destination name, guaranteeing uniqueness
-        dest_name = make_unique_name(rel, dest_dir)
-        dest_path = dest_dir / dest_name
-
-        try:
-            shutil.copy2(file_path, dest_path)
-            copied += 1
-            if dest_name != rel.name:
-                print(f"     {dest_name}  (from {rel.name})")
-            else:
-                print(f"     {dest_name}")
-        except Exception as e:
-            print(f"     WARNING: Failed to copy {file_path}: {e}")
+    # Gather all files first for progress bar
+    all_files = [p for p in root.rglob("*") if p.is_file()]
+    with ThreadPoolExecutor() as executor:
+        futures = []
+        for file_path in tqdm(all_files, desc="Scanning files", unit="file"):
+            rel = file_path.relative_to(root)
+            # Skip tmp folder and tree output file
+            if rel.parts and rel.parts[0] == config["tmp_dir"]:
+                continue
+            if rel.name == tree_output:
+                continue
+            ext = file_path.suffix
+            skip, reason = should_skip_file(rel, ext, config, gitignore_spec)
+            if skip:
+                skipped += 1
+                log.append(f"   {rel}  [{reason}]")
+                report_rows.append({"relative_path": str(rel), "status": "skipped", "reason": reason, "size": ""})
+                continue
+            # Submit copy task
+            futures.append(executor.submit(copy_file_task, file_path, rel, dest_dir, config))
+        for future in as_completed(futures):
+            result = future.result()
+            if result:
+                copied += 1
+                report_rows.append(result)
 
     # Also copy the tree file into tmp/
     tree_file = root / tree_output
     if tree_file.exists():
         shutil.copy2(tree_file, dest_dir / tree_output)
+        report_rows.append({"relative_path": str(tree_file), "status": "copied", "reason": "", "size": human_size(tree_file.stat().st_size)})
         copied += 1
         print(f"     {tree_output}  (project tree)")
 
+    # Write CSV and HTML reports after processing all files
+    write_csv_report(dest_dir / "files_report.csv", report_rows)
+    # Generate simple HTML report
+    try:
+        generate_html_report(dest_dir / "files_report.csv", dest_dir / "files_report.html")
+    except Exception as e:
+        logging.warning(f"Failed to generate HTML report: {e}")
+
     return copied, skipped, log
 
-# ---------- Main ----------
+def generate_html_report(csv_path: Path, html_path: Path) -> None:
+    """Generate a minimal HTML report from the CSV file.
+    The report shows a table with relative_path, status, reason, size.
+    """
+    import csv
+    rows = []
+    with open(csv_path, newline="", encoding="utf-8") as f:
+        reader = csv.DictReader(f)
+        for row in reader:
+            rows.append(row)
+    # Simple HTML template
+    html = """<!DOCTYPE html>
+<html lang='en'>
+<head>
+<meta charset='UTF-8'>
+<title>Prepare for DeepSeek – File Report</title>
+<style>
+  body {font-family: Arial, sans-serif; margin: 20px;}
+  table {border-collapse: collapse; width: 100%;}
+  th, td {border: 1px solid #ddd; padding: 8px;}
+  th {background-color: #f2f2f2;}
+  tr:nth-child(even) {background-color: #f9f9f9;}
+</style>
+</head>
+<body>
+<h1>File processing report</h1>
+<table>
+<thead>
+<tr><th>Relative Path</th><th>Status</th><th>Reason</th><th>Size</th></tr>
+</thead>
+<tbody>
+"""
+    for r in rows:
+        html += f"<tr><td>{r['relative_path']}</td><td>{r['status']}</td><td>{r['reason']}</td><td>{r['size']}</td></tr>\n"
+    html += """</tbody>
+</table>
+</body>
+</html>"""
+    with open(html_path, "w", encoding="utf-8") as f:
+        f.write(html)
+
 def main():
+    # Argument parser for CLI options
+    parser = argparse.ArgumentParser(description="Prepare project for DeepSeek upload")
+    parser.add_argument("--extra-extensions", type=str, default="", help="Comma‑separated list of extra file extensions to treat as code (e.g., py,txt)")
+    parser.add_argument("--output-dir", type=str, default="", help="Custom directory for temporary files (overrides config tmp_dir)")
+    parser.add_argument("--open-csv", action="store_true",
+                        help="Open the generated CSV report after the run")
+    parser.add_argument("--log-level", type=str, default="INFO",
+                        help="Logging level (DEBUG, INFO, WARNING, ERROR)")
+    args = parser.parse_args()
+
+    # Set up logging
+    numeric_level = getattr(logging, args.log_level.upper(), None)
+    if not isinstance(numeric_level, int):
+        numeric_level = logging.INFO
+    logging.basicConfig(level=numeric_level, format="[%(levelname)s] %(message)s")
+
     # Change to script directory
     script_dir = Path(__file__).parent.resolve()
     os.chdir(script_dir)
@@ -282,8 +413,17 @@ def main():
     print("=" * 55)
     print()
 
-    # Load configuration (from file or defaults)
-    config = load_config()
+    # Load configuration (from file or defaults) with CLI overrides
+    config = load_config(args)
+    # Apply output-dir override if provided
+    if args.output_dir:
+        # Ensure the directory exists
+        output_path = Path(args.output_dir)
+        output_path.mkdir(parents=True, exist_ok=True)
+        config["tmp_dir"] = str(output_path)
+    else:
+        # Use relative tmp_dir as before (will be joined with project_root later)
+        pass
 
     # --- Step 1 ---
     print("[STEP 1] Generating FILE_STRUCTURE.md ...")
@@ -300,7 +440,7 @@ def main():
     print()
     print("   --- Copied files ---")
 
-    copied, skipped, skip_log = copy_flat(project_root, config)
+    copied, skipped, skip_log = copy_flat(project_root, config, args)
 
     print()
     print("   --- Skipped files ---")
@@ -332,6 +472,8 @@ def main():
         print(f"Please open {tmp_path} manually.")
 
     input("Press Enter to exit...")
+
+
 
 if __name__ == "__main__":
     main()
